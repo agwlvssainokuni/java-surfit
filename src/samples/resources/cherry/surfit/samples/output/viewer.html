@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>曲面当てはめの過程</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f7;
+  --panel: #fcfcfb;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --wash: rgba(11, 11, 11, 0.05);
+  --surface: #2a78d6;
+  --shade-dark: #184f95;
+  --shade-light: #b7d3f6;
+  --back-dark: #6d6c67;
+  --back-light: #d5d4cd;
+  --point: #eb6834;
+  --mean: #1baf7a;
+  --max: #6250d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0d0d0d;
+    --panel: #1a1a19;
+    --ink: #f0efec;
+    --ink-2: #c3c2b7;
+    --ink-3: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --border: rgba(255, 255, 255, 0.10);
+    --wash: rgba(255, 255, 255, 0.07);
+    --surface: #3987e5;
+    --shade-dark: #0d366b;
+    --shade-light: #86b6ef;
+    --back-dark: #33332f;
+    --back-light: #8f8e87;
+    --point: #d95926;
+    --mean: #199e70;
+    --max: #9085e9;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--page);
+  color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { margin: 0; font-size: 18px; font-weight: 600; }
+h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+p { margin: 0; color: var(--ink-2); }
+header { margin-bottom: 12px; }
+.layout { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 940px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+}
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+aside { display: grid; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+button {
+  font: inherit; color: var(--ink); background: transparent;
+  border: 1px solid var(--axis); border-radius: 6px; padding: 4px 12px; cursor: pointer;
+}
+button:hover { background: var(--wash); }
+button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+:focus-visible { outline: 2px solid var(--surface); outline-offset: 2px; }
+.shapes { gap: 6px; }
+canvas { display: block; width: 100%; height: clamp(300px, 60vh, 720px); margin: 8px 0; cursor: grab; touch-action: none; }
+canvas:active { cursor: grabbing; }
+.timeline { flex-wrap: nowrap; }
+.timeline input { flex: 1; min-width: 80px; accent-color: var(--surface); }
+#play { min-width: 6em; }
+#iteration { min-width: 9em; text-align: right; font-variant-numeric: tabular-nums; }
+#caption { margin: 6px 0 10px; min-height: 1.5em; }
+label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.key { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.key.line { height: 2px; border-radius: 0; }
+.key.dot { width: 8px; height: 8px; border-radius: 50%; }
+.stats { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 16px; }
+.stats dt { color: var(--ink-2); font-size: 12px; }
+.stats dd { margin: 0; font-size: 20px; font-weight: 600; }
+.legend { font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart { position: relative; }
+svg { display: block; width: 100%; height: 220px; overflow: visible; cursor: pointer; }
+svg text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+#tooltip {
+  position: absolute; top: 0; pointer-events: none; background: var(--panel); border: 1px solid var(--axis);
+  border-radius: 6px; padding: 6px 10px; font-size: 12px; color: var(--ink-2); white-space: nowrap;
+}
+#tooltip b { color: var(--ink); font-variant-numeric: tabular-nums; }
+#tooltip div { display: flex; align-items: center; gap: 6px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+th { color: var(--ink-2); font-weight: 400; }
+th, td { padding: 4px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th.text, td.text { text-align: left; }
+tbody tr[tabindex] { cursor: pointer; }
+tbody tr[tabindex]:hover { background: var(--wash); }
+tbody tr[aria-selected="true"] { background: var(--wash); font-weight: 600; }
+tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
+details summary { cursor: pointer; font-size: 13px; }
+details .scroll { max-height: 260px; overflow-y: auto; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>曲面当てはめの過程</h1>
+  <p>データ点と曲面の対応づけと、制御点の計算を繰り返して、曲面がデータ点に近づく様子を示します。</p>
+</header>
+<div class="layout">
+  <section class="panel">
+    <div class="row shapes" id="shapes" role="group" aria-label="形状"></div>
+    <canvas id="view" role="img" aria-label="曲面とデータ点の3次元表示"></canvas>
+    <div class="row timeline">
+      <button id="play">再生</button>
+      <input id="slider" type="range" min="0" value="0" step="1" aria-label="反復">
+      <span id="iteration"></span>
+    </div>
+    <p id="caption"></p>
+    <div class="row" id="layers">
+      <label><input type="checkbox" data-layer="faces" checked><i class="key" style="background:var(--surface)"></i>曲面</label>
+      <label><input type="checkbox" data-layer="mesh" checked>網目</label>
+      <label><input type="checkbox" data-layer="borders" checked><i class="key line" style="background:var(--ink)"></i>パッチの境界</label>
+      <label><input type="checkbox" data-layer="net"><i class="key line" style="background:var(--ink-3)"></i>制御点</label>
+      <label><input type="checkbox" data-layer="points" checked><i class="key dot" style="background:var(--point)"></i>データ点</label>
+      <label><input type="checkbox" data-layer="links" checked><i class="key line" style="background:var(--point)"></i>曲面上の対応点への線</label>
+      <button id="reset">視点を戻す</button>
+    </div>
+  </section>
+  <aside>
+    <section class="panel">
+      <dl class="stats" style="margin:0 0 10px">
+        <dt>平均二乗誤差</dt><dt>最大二乗誤差</dt><dt>収束までの反復</dt>
+        <dd id="stat-mean"></dd><dd id="stat-max"></dd><dd id="stat-count"></dd>
+      </dl>
+      <h2>反復ごとの二乗誤差（対数目盛）</h2>
+      <div class="row legend">
+        <span><i class="key line" style="background:var(--mean)"></i>平均</span>
+        <span><i class="key line" style="background:var(--max)"></i>最大</span>
+        <span><i class="key line" style="background:var(--ink-3);opacity:0.6"></i>同じ形状の他の条件（平均）</span>
+      </div>
+      <div class="chart" id="chart"><svg id="plot" role="img" aria-label="反復ごとの二乗誤差のグラフ"></svg><div id="tooltip" hidden></div></div>
+      <details>
+        <summary>値の一覧</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>反復</th><th>平均二乗誤差</th><th>最大二乗誤差</th></tr></thead><tbody id="values"></tbody>
+        </table></div>
+      </details>
+    </section>
+    <section class="panel">
+      <h2>条件</h2>
+      <div class="scroll"><table role="grid" aria-label="条件">
+        <thead><tr><th class="text">曲面数</th><th>データ点</th><th class="text">条件</th><th>平均</th><th>最大</th><th>反復</th></tr></thead>
+        <tbody id="cases"></tbody>
+      </table></div>
+    </section>
+  </aside>
+</div>
+<script>
+"use strict";
+const DATA = /*DATA*/null;
+
+const DIVISIONS = 10;
+const HOME = {azimuth: 0.6, elevation: 0.42, zoom: 1};
+const $ = id => document.getElementById(id);
+const canvas = $("view");
+const context = canvas.getContext("2d");
+const layers = {};
+const camera = {...HOME};
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+let current = DATA[0];
+let position = 0;          // 表示中の段階の番号
+let transition = null;     // 段階を移る途中の補間 {from, to, start}
+let playing = null;
+let colors = {};
+let pending = false;
+
+/* ---- 曲面の計算 ---- */
+
+const bernsteinCache = new Map();
+function bernstein(degree) {
+  if (!bernsteinCache.has(degree)) {
+    const table = [];
+    for (let d = 0; d <= DIVISIONS; d++) {
+      const t = d / DIVISIONS;
+      let b = [1];
+      for (let r = 1; r <= degree; r++) {
+        const next = new Array(r + 1).fill(0);
+        for (let i = 0; i < r; i++) {
+          next[i] += (1 - t) * b[i];
+          next[i + 1] += t * b[i];
+        }
+        b = next;
+      }
+      table.push(b);
+    }
+    bernsteinCache.set(degree, table);
+  }
+  return bernsteinCache.get(degree);
+}
+
+function tessellate(net) {
+  const bu = bernstein(net.length - 1);
+  const bv = bernstein(net[0].length - 1);
+  const grid = [];
+  for (let a = 0; a <= DIVISIONS; a++) {
+    const row = [];
+    for (let b = 0; b <= DIVISIONS; b++) {
+      const p = [0, 0, 0];
+      for (let i = 0; i < net.length; i++) {
+        for (let j = 0; j < net[0].length; j++) {
+          const w = bu[a][i] * bv[b][j];
+          for (let c = 0; c < 3; c++) p[c] += w * net[i][j][c];
+        }
+      }
+      row.push(p);
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+const mix = (a, b, t) => a.map((value, i) => typeof value === "number" ? value + (b[i] - value) * t : mix(value, b[i], t));
+
+/** 表示する段階の形。段階を移る途中なら、前後の制御点と対応点を補間する。 */
+function shape() {
+  const step = current.steps[position];
+  if (!transition) return step;
+  const t = Math.min(1, (performance.now() - transition.start) / 350);
+  if (t >= 1) {
+    transition = null;
+    return step;
+  }
+  const eased = t * t * (3 - 2 * t);
+  schedule();
+  return {
+    patches: mix(transition.from.patches, step.patches, eased),
+    feet: mix(transition.from.feet, step.feet, eased),
+  };
+}
+
+/* ---- 3次元の描画 ---- */
+
+function readColors() {
+  const style = getComputedStyle(document.documentElement);
+  const get = name => style.getPropertyValue(name).trim();
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const ramp = (from, to) => Array.from({length: 33}, (_, i) =>
+    "rgb(" + mix(rgb(get(from)), rgb(get(to)), i / 32).map(Math.round).join(",") + ")");
+  colors = {
+    front: ramp("--shade-dark", "--shade-light"),
+    back: ramp("--back-dark", "--back-light"),
+    ink: get("--ink"), muted: get("--ink-3"), point: get("--point"),
+  };
+}
+
+/** 点を、視点から見た右、上、手前の座標に直す。 */
+function viewFrom({azimuth, elevation}, center) {
+  const [ca, sa, ce, se] = [Math.cos(azimuth), Math.sin(azimuth), Math.cos(elevation), Math.sin(elevation)];
+  return p => {
+    const [x, y, z] = [p[0] - center[0], p[1] - center[1], p[2] - center[2]];
+    const away = -sa * x + ca * y;
+    return [ca * x + sa * y, ce * z + se * away, se * z - ce * away];
+  };
+}
+
+/** 初期曲面とデータ点が、最初の視点で収まる範囲。段階を移っても縮尺が変わらないように、条件ごとに固定する。 */
+function frame(experiment) {
+  if (!experiment.frame) {
+    const all = experiment.points.concat(experiment.steps[0].patches.flat(2));
+    const range = [0, 1, 2].map(c => all.reduce(
+      ([low, high], p) => [Math.min(low, p[c]), Math.max(high, p[c])], [Infinity, -Infinity]));
+    const center = range.map(([low, high]) => (low + high) / 2);
+    const seen = all.map(viewFrom(HOME, center));
+    const extent = c => seen.reduce((largest, p) => Math.max(largest, Math.abs(p[c])), 0);
+    experiment.frame = {center, right: extent(0), up: extent(1)};
+  }
+  return experiment.frame;
+}
+
+function schedule() {
+  if (!pending) {
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      draw();
+    });
+  }
+}
+
+function draw() {
+  const ratio = devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.clearRect(0, 0, width, height);
+  context.lineJoin = context.lineCap = "round";
+
+  const {center, right, up} = frame(current);
+  const scale = camera.zoom * 0.45 * Math.min(width / right, height / up);
+  const view = viewFrom(camera, center);
+  const project = p => {
+    const [x, y, depth] = view(p);
+    return [width / 2 + scale * x, height / 2 - scale * y, scale * depth];
+  };
+
+  const {patches, feet} = shape();
+  const items = [];
+  const line = (a, b, color, lineWidth, bias, alpha = 1) => items.push({
+    depth: (a[2] + b[2]) / 2 + bias,
+    paint() {
+      context.globalAlpha = alpha;
+      context.strokeStyle = color;
+      context.lineWidth = lineWidth;
+      context.beginPath();
+      context.moveTo(a[0], a[1]);
+      context.lineTo(b[0], b[1]);
+      context.stroke();
+    },
+  });
+
+  for (const net of patches) {
+    const grid = tessellate(net).map(row => row.map(project));
+    if (layers.faces || layers.mesh) {
+      for (let a = 0; a < DIVISIONS; a++) {
+        for (let b = 0; b < DIVISIONS; b++) {
+          items.push(face(grid[a][b], grid[a + 1][b], grid[a + 1][b + 1], grid[a][b + 1]));
+        }
+      }
+    }
+    if (layers.borders) {
+      for (let d = 0; d < DIVISIONS; d++) {
+        for (const e of [0, DIVISIONS]) {
+          line(grid[d][e], grid[d + 1][e], colors.ink, 1.3, 2);
+          line(grid[e][d], grid[e][d + 1], colors.ink, 1.3, 2);
+        }
+      }
+    }
+    if (layers.net) {
+      const control = net.map(row => row.map(project));
+      control.forEach((row, i) => row.forEach((p, j) => {
+        if (i > 0) line(control[i - 1][j], p, colors.muted, 1, 3);
+        if (j > 0) line(row[j - 1], p, colors.muted, 1, 3);
+        items.push(dot(p, colors.muted, 2.2, 4));
+      }));
+    }
+  }
+  if (layers.points || layers.links) {
+    current.points.forEach((point, r) => {
+      const p = project(point);
+      if (layers.links) line(p, project(feet[r]), colors.point, 1, 3, 0.8);
+      if (layers.points) items.push(dot(p, colors.point, 2.4, 4));
+    });
+  }
+
+  items.sort((a, b) => a.depth - b.depth);
+  items.forEach(item => item.paint());
+  context.globalAlpha = 1;
+
+  // 曲面に隠れたデータ点と線を、薄く重ねて示す
+  if (layers.faces && (layers.points || layers.links)) {
+    context.globalAlpha = 0.25;
+    context.strokeStyle = context.fillStyle = colors.point;
+    context.lineWidth = 1;
+    context.beginPath();
+    current.points.forEach((point, r) => {
+      const p = project(point);
+      if (layers.links) {
+        const foot = project(feet[r]);
+        context.moveTo(p[0], p[1]);
+        context.lineTo(foot[0], foot[1]);
+      }
+      if (layers.points) context.fillRect(p[0] - 1.2, p[1] - 1.2, 2.4, 2.4);
+    });
+    context.stroke();
+    context.globalAlpha = 1;
+  }
+}
+
+function dot(p, color, size, bias) {
+  return {
+    depth: p[2] + bias,
+    paint() {
+      context.globalAlpha = 1;
+      context.fillStyle = color;
+      context.beginPath();
+      context.arc(p[0], p[1], size, 0, 2 * Math.PI);
+      context.fill();
+    },
+  };
+}
+
+function face(a, b, c, d) {
+  // 対角線の外積を法線とする。画面の y は下向きなので符号を直す
+  const [ux, uy, uz] = [c[0] - a[0], a[1] - c[1], c[2] - a[2]];
+  const [vx, vy, vz] = [d[0] - b[0], b[1] - d[1], d[2] - b[2]];
+  let normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  const length = Math.hypot(...normal) || 1;
+  const front = normal[2] >= 0;
+  normal = normal.map(value => (front ? value : -value) / length);
+  const light = Math.max(0, -0.4 * normal[0] + 0.5 * normal[1] + 0.77 * normal[2]);
+  const color = (front ? colors.front : colors.back)[Math.round(32 * light)];
+  return {
+    depth: (a[2] + b[2] + c[2] + d[2]) / 4,
+    paint() {
+      context.globalAlpha = 1;
+      context.beginPath();
+      context.moveTo(a[0], a[1]);
+      context.lineTo(b[0], b[1]);
+      context.lineTo(c[0], c[1]);
+      context.lineTo(d[0], d[1]);
+      context.closePath();
+      if (layers.faces) {
+        context.fillStyle = color;
+        context.strokeStyle = color;
+        context.lineWidth = 0.8;
+        context.fill();
+        context.stroke();
+      }
+      if (layers.mesh) {
+        context.globalAlpha = 0.45;
+        context.strokeStyle = colors.ink;
+        context.lineWidth = 0.6;
+        context.stroke();
+      }
+    },
+  };
+}
+
+/* ---- 収束のグラフ ---- */
+
+const plot = $("plot");
+const MARGIN = {top: 10, right: 34, bottom: 26, left: 40};
+let axes = null;
+
+function element(name, attributes, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function drawChart() {
+  const width = plot.clientWidth;
+  const height = plot.clientHeight;
+  const count = current.history.length;
+  const siblings = DATA.filter(other => other.shape === current.shape && other !== current);
+  const values = current.history.flat().concat(siblings.flatMap(other => other.history.slice(0, count).map(e => e[0])));
+  const low = Math.floor(Math.log10(Math.min(...values)));
+  const high = Math.ceil(Math.log10(Math.max(...values)));
+  const right = width - MARGIN.right;
+  const bottom = height - MARGIN.bottom;
+  axes = {
+    count,
+    x: i => MARGIN.left + (count > 1 ? (i - 1) / (count - 1) : 0.5) * (right - MARGIN.left),
+    y: value => bottom - (Math.log10(value) - low) / (high - low) * (bottom - MARGIN.top),
+    index: x => Math.max(1, Math.min(count, Math.round(1 + (x - MARGIN.left) / (right - MARGIN.left) * (count - 1)))),
+  };
+  const nodes = [];
+  for (let e = low; e <= high; e++) {
+    const y = axes.y(10 ** e);
+    nodes.push(element("line", {x1: MARGIN.left, x2: right, y1: y, y2: y, stroke: e === low ? "var(--axis)" : "var(--grid)"}));
+    nodes.push(element("text", {x: MARGIN.left - 6, y: y + 4, "text-anchor": "end"}, "1e" + e));
+  }
+  const interval = Math.max(1, [1, 2, 5, 10, 20, 50, 100].find(n => count / n <= 7) || 200);
+  const ticks = new Set([1]);
+  for (let i = interval; i <= count; i += interval) ticks.add(i);
+  for (const i of ticks) {
+    if (i !== 1 && interval > 1 && axes.x(i) - axes.x(1) < 18) continue;
+    nodes.push(element("text", {x: axes.x(i), y: bottom + 16, "text-anchor": "middle"}, i));
+  }
+  const path = (history, column) => history.slice(0, count)
+    .map((e, i) => (i ? "L" : "M") + axes.x(i + 1).toFixed(1) + " " + axes.y(e[column]).toFixed(1)).join("");
+  for (const other of siblings) {
+    nodes.push(element("path", {d: path(other.history, 0), fill: "none", stroke: "var(--ink-3)", "stroke-width": 1, opacity: 0.6}));
+  }
+  nodes.push(element("line", {id: "now", y1: MARGIN.top, y2: bottom, stroke: "var(--ink-2)"}));
+  for (const [column, color, name] of [[1, "var(--max)", "最大"], [0, "var(--mean)", "平均"]]) {
+    nodes.push(element("path", {d: path(current.history, column), fill: "none", stroke: color, "stroke-width": 2,
+      "stroke-linejoin": "round", "stroke-linecap": "round"}));
+    nodes.push(element("circle", {class: "marker", "data-column": column, r: 4, fill: color,
+      stroke: "var(--panel)", "stroke-width": 2}));
+    nodes.push(element("text", {x: right + 8, y: axes.y(current.history[count - 1][column]) + 4}, name));
+  }
+  plot.replaceChildren(...nodes);
+  markChart();
+}
+
+/** 表示中の段階の位置をグラフに示す。 */
+function markChart() {
+  const iteration = current.steps[position].iteration;
+  const visible = iteration > 0 ? "visible" : "hidden";
+  const now = $("now");
+  now.setAttribute("visibility", visible);
+  if (iteration > 0) {
+    now.setAttribute("x1", axes.x(iteration));
+    now.setAttribute("x2", axes.x(iteration));
+  }
+  plot.querySelectorAll(".marker").forEach(marker => {
+    marker.setAttribute("visibility", visible);
+    if (iteration > 0) {
+      marker.setAttribute("cx", axes.x(iteration));
+      marker.setAttribute("cy", axes.y(current.history[iteration - 1][marker.dataset.column]));
+    }
+  });
+}
+
+function showTooltip(event) {
+  const iteration = axes.index(event.offsetX);
+  const tooltip = $("tooltip");
+  const rows = [["var(--max)", "最大", 1], ["var(--mean)", "平均", 0]].map(([color, name, column]) => {
+    const row = document.createElement("div");
+    const key = document.createElement("i");
+    key.className = "key line";
+    key.style.background = color;
+    const value = document.createElement("b");
+    value.textContent = format(current.history[iteration - 1][column]);
+    row.append(key, value, name);
+    return row;
+  });
+  tooltip.replaceChildren("反復 " + iteration, ...rows);
+  tooltip.hidden = false;
+  const x = axes.x(iteration);
+  const space = plot.clientWidth - tooltip.offsetWidth;
+  tooltip.style.left = Math.max(0, x + 12 > space ? x - 12 - tooltip.offsetWidth : x + 12) + "px";
+}
+
+/* ---- 操作 ---- */
+
+const format = value => value === 0 || value >= 0.01 ? value.toPrecision(3) : value.toExponential(2);
+
+function moveTo(next, animate = true) {
+  next = Math.max(0, Math.min(current.steps.length - 1, next));
+  if (next !== position) {
+    transition = animate && !reducedMotion.matches ? {from: shape(), start: performance.now()} : null;
+    position = next;
+  }
+  update();
+}
+
+function update() {
+  const step = current.steps[position];
+  $("slider").value = position;
+  $("slider").setAttribute("aria-valuetext", "反復 " + step.iteration);
+  $("iteration").textContent = "反復 " + step.iteration + " / " + current.history.length;
+  $("caption").textContent = step.iteration === 0
+    ? "初期曲面。各データ点を、最も近い曲面上の点に対応させた状態"
+    : "制御点の計算と対応づけのやり直しを " + step.iteration + " 回行った状態";
+  $("stat-mean").textContent = format(step.error[0]);
+  $("stat-max").textContent = format(step.error[1]);
+  $("stat-count").textContent = current.converged ? current.history.length + " 回" : "未収束";
+  markChart();
+  schedule();
+}
+
+function select(experiment) {
+  stop();
+  const sameShape = experiment.shape === current.shape;
+  // 同じ形状なら、同じ反復回数に近い段階を保つ
+  const iteration = current.steps[position].iteration;
+  const last = position === current.steps.length - 1;
+  current = experiment;
+  transition = null;
+  position = !sameShape ? 0 : last ? current.steps.length - 1 : nearest(iteration);
+  if (!sameShape) Object.assign(camera, HOME);
+  $("slider").max = current.steps.length - 1;
+  $("shapes").querySelectorAll("button").forEach(button =>
+    button.setAttribute("aria-pressed", button.textContent === current.shape));
+  fillCases();
+  $("values").replaceChildren(...current.history.map((e, i) => tableRow([[i + 1], [format(e[0])], [format(e[1])]])));
+  drawChart();
+  update();
+}
+
+/** 書き出してある段階のうち、反復回数が最も近いもの。 */
+function nearest(iteration) {
+  let best = 0;
+  current.steps.forEach((step, i) => {
+    if (Math.abs(step.iteration - iteration) < Math.abs(current.steps[best].iteration - iteration)) best = i;
+  });
+  return best;
+}
+
+function tableRow(cells) {
+  const row = document.createElement("tr");
+  for (const [text, className] of cells) {
+    const cell = document.createElement("td");
+    cell.textContent = text;
+    if (className) cell.className = className;
+    row.append(cell);
+  }
+  return row;
+}
+
+function fillCases() {
+  const focused = $("cases").contains(document.activeElement);
+  $("cases").replaceChildren(...DATA.filter(other => other.shape === current.shape).map(experiment => {
+    const [mean, max] = experiment.history[experiment.history.length - 1];
+    const row = tableRow([[experiment.patches.replace("x", "×"), "text"], [experiment.points.length],
+      [experiment.condition || "—", "text"], [format(mean)], [format(max)], [experiment.history.length]]);
+    row.tabIndex = 0;
+    row.setAttribute("aria-selected", experiment === current);
+    row.addEventListener("click", () => select(experiment));
+    row.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select(experiment);
+      }
+    });
+    return row;
+  }));
+  if (focused) $("cases").querySelector("[aria-selected=true]").focus();
+}
+
+function stop() {
+  clearInterval(playing);
+  playing = null;
+  $("play").textContent = "再生";
+}
+
+$("play").addEventListener("click", () => {
+  if (playing) {
+    stop();
+    return;
+  }
+  if (position === current.steps.length - 1) moveTo(0, false);
+  $("play").textContent = "一時停止";
+  playing = setInterval(() => {
+    moveTo(position + 1);
+    if (position === current.steps.length - 1) stop();
+  }, 700);
+});
+$("slider").addEventListener("input", event => {
+  stop();
+  moveTo(Number(event.target.value));
+});
+$("reset").addEventListener("click", () => {
+  Object.assign(camera, HOME);
+  schedule();
+});
+$("layers").querySelectorAll("input").forEach(input => {
+  layers[input.dataset.layer] = input.checked;
+  input.addEventListener("change", () => {
+    layers[input.dataset.layer] = input.checked;
+    schedule();
+  });
+});
+canvas.addEventListener("pointerdown", event => canvas.setPointerCapture(event.pointerId));
+canvas.addEventListener("pointermove", event => {
+  if (canvas.hasPointerCapture(event.pointerId)) {
+    camera.azimuth -= event.movementX * 0.008;
+    camera.elevation = Math.max(-1.55, Math.min(1.55, camera.elevation + event.movementY * 0.008));
+    schedule();
+  }
+});
+canvas.addEventListener("wheel", event => {
+  event.preventDefault();
+  camera.zoom = Math.max(0.4, Math.min(8, camera.zoom * Math.exp(-event.deltaY * 0.0015)));
+  schedule();
+}, {passive: false});
+plot.addEventListener("pointermove", showTooltip);
+plot.addEventListener("pointerleave", () => { $("tooltip").hidden = true; });
+plot.addEventListener("click", event => {
+  stop();
+  moveTo(nearest(axes.index(event.offsetX)));
+});
+
+for (const name of new Set(DATA.map(experiment => experiment.shape))) {
+  const button = document.createElement("button");
+  button.textContent = name;
+  button.addEventListener("click", () => select(DATA.find(experiment => experiment.shape === name)));
+  $("shapes").append(button);
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  readColors();
+  schedule();
+});
+new ResizeObserver(() => {
+  drawChart();
+  schedule();
+}).observe(document.body);
+readColors();
+select(current);
+</script>
+</body>
+</html>
